@@ -33,4 +33,6 @@ async function tx(mode, fn) {
 }
 export const saveKey = k => tx('readwrite', s => s.put(k, 'key'));
 export const loadKey = () => tx('readonly', s => s.get('key'));
-export const forgetKey = () => tx('readwrite', s => s.delete('key'));
+export const forgetKey = () => tx('readwrite', s => s.clear()); // le brouillon de suggestion part avec la clé
+export const store = (k, v) => tx('readwrite', s => v === undefined ? s.delete(k) : s.put(v, k));
+export const fetchStore = k => tx('readonly', s => s.get(k));

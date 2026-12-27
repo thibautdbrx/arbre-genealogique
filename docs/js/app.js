@@ -6,6 +6,7 @@ import { PanZoom } from './pz.js';
 import { layout, draw, fan } from './tree.js';
 import { SlippyMap } from './map.js';
 import { openPoster } from './poster.js';
+import { init as openDraft, ready, propose, bar } from './suggest.js';
 
 const LS = { get: k => { try { return localStorage.getItem('arbre.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('arbre.' + k) : localStorage.setItem('arbre.' + k, v); } catch { } } };
 const app = $('#app'), dec = b => JSON.parse(new TextDecoder().decode(b));
@@ -18,7 +19,9 @@ const byName = (a, b) => (a.s || 'zzz').localeCompare(b.s || 'zzz', 'fr') || a.g
 let meta;
 async function unlock(key) {
   const [t, th] = await Promise.all([fetchOpen(key, 'data/tree.bin'), fetchOpen(key, 'data/thumbs.bin')]);
-  S.key = key; S.thumbs = dec(th); load(dec(t)); S.me = P.get(LS.get('me')) ?? null;
+  const text = new TextDecoder().decode(t);
+  S.key = key; S.thumbs = dec(th); load(JSON.parse(text)); S.me = P.get(LS.get('me')) ?? null;
+  await openDraft(text, { render: id => { cur.v = null; if (id && parse().p !== id) { const n = parse(); go(url(n.v, n.a, id)); } else route(); } }).catch(() => { });
 }
 async function boot() {
   if ('serviceWorker' in navigator && !/^(localhost|127\.)/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => { });
@@ -64,7 +67,7 @@ function start(fresh) {
   <nav class="tabs" aria-label="Rubriques">${NAV.slice(0, 4).map(n => `<a href="#/${n[0]}" data-v="${n[0]}">${icon(n[2])}${n[1]}</a>`).join('')}<a href="#/plus" data-v="plus">${icon('more')}Plus</a></nav>`;
   $('#find').onclick = find; $('#who').onclick = whoami; paintMe();
   if (!started) { started = true; addEventListener('hashchange', route); document.addEventListener('keydown', keys); document.addEventListener('click', clicks); }
-  route();
+  route(); bar();
   if (fresh && !LS.get('asked')) whoami();
 }
 function clicks(ev) {
@@ -127,7 +130,7 @@ function panel(p) {
     <h2 tabindex="-1">${esc(p.g || 'Prénom inconnu')} <span>${esc(p.s || 'nom inconnu')}</span></h2>
     ${p.nick ? `<p>dit${fe(p)} « ${esc(p.nick)} »</p>` : ''}<p class="yr">${years(p)}</p>
     ${rel ? `<p class="rel">${cap(esc(rel))}</p>` : ''}</div>
-  <div class="acts"><a class="btn pri" href="#/arbre/${p.id}">${icon('tree')}Voir dans l’arbre</a><button class="btn" data-share>${icon('share')}Partager</button>${S.me !== p ? `<a class="btn" href="#/parente/${S.me ? S.me.id : ''},${p.id}">${icon('link')}Parenté</a>` : ''}</div>
+  <div class="acts"><a class="btn pri" href="#/arbre/${p.id}">${icon('tree')}Voir dans l’arbre</a><button class="btn" data-share>${icon('share')}Partager</button>${S.me !== p ? `<a class="btn" href="#/parente/${S.me ? S.me.id : ''},${p.id}">${icon('link')}Parenté</a>` : ''}<button class="btn" data-fix>${icon('pen')}Compléter</button></div>
   <dl>${A ? `<dt>${p.dead ? 'Âge au décès' : 'Âge'}</dt><dd>${fage(A)}</dd>` : ''}${p.occ ? `<dt>Métier</dt><dd>${esc(cap(p.occ))}</dd>` : ''}${nA ? `<dt>Ancêtres connus</dt><dd>${nA}</dd>` : ''}${nD ? `<dt>Descendants</dt><dd>${nD}</dd>` : ''}</dl>
   ${evs.length ? `<section><h3>Repères</h3><ol class="ev">${evs.map(x => { const a = !['birth', 'death'].includes(x.t) && age(p, x.date); return `<li><b>${x.date?.y ?? ''}</b><div><strong>${esc(x.t2)}</strong>${x.date?.m ? `<span>${fdate(x.date)}${x.time ? ' à ' + x.time.replace(/:/, ' h ').replace(/ h 00$/, ' h') : ''}</span>` : x.date?.q ? `<span>${fdate(x.date)}</span>` : ''}${where(x)}${a && a.n > 0 ? `<span>à ${fage(a)}</span>` : ''}${x.note ? `<span>${esc(x.note)}</span>` : ''}</div></li>`; }).join('')}</ol></section>` : ''}
   ${p.note ? `<section><h3>Anecdote</h3><p class="note">${esc(p.note)}</p></section>` : ''}
@@ -135,10 +138,9 @@ function panel(p) {
   ${families(p).map(f => { const s = partner(f, p), k = kids(f); return s || k.length ? `<section><h3>${s ? (p.sex === s.sex ? 'Conjoint' : s.sex === 'F' ? 'Conjointe' : 'Conjoint') + (st[f.st] ? ` <small>${st[f.st]}</small>` : '') : 'Enfants'}</h3><div class="rows">${s ? row(s) : ''}</div>${k.length ? (s ? `<h4>${pl(k.length, 'enfant')}</h4>` : '') + `<div class="rows sub">${k.map(q => row(q)).join('')}</div>` : ''}</section>` : ''; }).join('')}
   ${grp('Frères et sœurs', siblings(p))}${grp('Demi-frères et demi-sœurs', halfSiblings(p))}
   ${grp('Parrain et marraine', p.god.map(g => P.get(g.id)).filter(Boolean), q => p.god.find(g => g.id === q.id).role)}${grp('Filleuls', godOf)}
-  ${ph.length > 1 || (ph.length && !hero) ? `<section><h3>Photos</h3><div class="mini">${ph.map(i => `<button data-photo="${i}" data-set="${ph}" aria-label="Agrandir">${S.data.media[i].soft ? '<span>Photo sensible, toucher pour voir</span>' : `<img src="${thumb(i)}" alt="">`}</button>`).join('')}</div></section>` : ''}
-  <button class="lnk" data-fix>${icon('pen')}Signaler une correction</button>`;
+  ${ph.length > 1 || (ph.length && !hero) ? `<section><h3>Photos</h3><div class="mini">${ph.map(i => `<button data-photo="${i}" data-set="${ph}" aria-label="Agrandir">${S.data.media[i].soft ? '<span>Photo sensible, toucher pour voir</span>' : `<img src="${thumb(i)}" alt="">`}</button>`).join('')}</div></section>` : ''}`;
   el.hidden = false; el.scrollTop = 0; document.body.classList.add('open');
-  $('[data-x]', el).onclick = closePanel; $('[data-fix]', el).onclick = () => fix(p);
+  $('[data-x]', el).onclick = closePanel; $('[data-fix]', el).onclick = () => ready() ? propose(p, () => fix(p)) : fix(p);
   $('[data-share]', el).onclick = () => share(p.name, `Fiche de ${p.name}`, location.href.split('#')[0] + url('arbre', p.id, p.id));
   $('h2', el).focus({ preventScroll: true });
 }

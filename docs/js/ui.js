@@ -23,6 +23,7 @@ export function face(p, cls = '') {
 }
 const urls = new Map();
 export function photo(id) { // photo pleine taille, déchiffrée à la demande
+  if (S.data.media[id].src) return Promise.resolve(S.data.media[id].src); // photo d'une suggestion
   if (!urls.has(id)) {
     const j = fetchOpen(S.key, 'data/p/' + S.data.media[id].f).then(b => URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })));
     j.catch(() => urls.delete(id)); urls.set(id, j);
