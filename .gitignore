@@ -1,2 +1,9 @@
 DEBREUX_Nathan_Arbre_export-Medias
 DEBREUX_Nathan_Arbre_export.ged
+
+arbre.config.json
+*.ged
+*-Medias/
+node_modules
+.DS_Store
+.claude/settings.local.json
