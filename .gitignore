@@ -7,3 +7,9 @@ arbre.config.json
 node_modules
 .DS_Store
 .claude/settings.local.json
+sauvegardes/
+arbre.config.json.tmp
+*.ged.tmp
+
+# Application de gestion : reste sur cet ordinateur
+admin/
