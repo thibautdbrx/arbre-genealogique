@@ -6,7 +6,9 @@ export const W = 184, H = 64, GX = 18, GY = 58;
 const shift = (b, dx) => { b.n.forEach(n => n.x += dx); b.l.forEach(l => l.pts.forEach(p => p[0] += dx)); b.c += dx; return b; };
 const merge = (a, b) => { a.n.push(...b.n); a.l.push(...b.l); };
 
-export function layout(focus, { up, down, open }) {
+const DIM = { W, H, GX, GY, U: H / 2, E: W / 2 }; // U : hauteur du trait d'union, E : demi-largeur où il s'arrête
+export function layout(focus, { up, down, open, sib = true, dim = DIM }) {
+  const { W, H, GX, GY, U, E } = dim, pad = W / 2 - E;
   const seen = new Set();
   const node = (p, x, y, o = {}) => { seen.add(p); return { p, x, y, ...o }; };
   // Bloc d'ascendance ; b.c = centre de la personne
@@ -28,9 +30,9 @@ export function layout(focus, { up, down, open }) {
   }
   function links(out, childs, fam, roots, y2) {
     const pp = [P.get(fam.h), P.get(fam.w)].filter(Boolean), two = pp.length > 1;
-    const ux = two ? (roots[0] + roots[1]) / 2 : roots[0], uy = two ? y2 + H / 2 : y2 + H, bus = y2 + H + GY / 2;
-    if (two) out.l.push({ a: pp[0], b: pp[1], pts: [[roots[0] + W / 2, uy], [roots[1] - W / 2, uy]] });
-    for (const [c, cx, cy] of childs) pp.forEach((q, i) => out.l.push({ a: c, b: q, pts: [[cx, cy], [cx, bus], [ux, bus], [ux, uy], ...(two ? [[roots[i] + (i ? -W / 2 : W / 2), uy]] : [])] }));
+    const ux = two ? (roots[0] + roots[1]) / 2 : roots[0], uy = two ? y2 + U : y2 + H, bus = y2 + H + GY / 2;
+    if (two) out.l.push({ a: pp[0], b: pp[1], pts: [[roots[0] + E, uy], [roots[1] - E, uy]] });
+    for (const [c, cx, cy] of childs) pp.forEach((q, i) => out.l.push({ a: c, b: q, pts: [[cx, cy], [cx, bus], [ux, bus], [ux, uy], ...(two ? [[roots[i] + (i ? -E : E), uy]] : [])] }));
   }
   // Bloc de descendance
   function desc(p, d, y, main) {
@@ -47,15 +49,15 @@ export function layout(focus, { up, down, open }) {
     mates.forEach(([, s], i) => {
       const x1 = rx + (i + 1) * (W + GX);
       out.n.push(node(s, x1, y, { mate: true }));
-      out.l.push({ a: p, b: s, pts: [[x1 - GX - (i ? W + GX : 0) * 0, y + H / 2], [x1, y + H / 2]] });
+      out.l.push({ a: p, b: s, pts: [[x1 - GX - pad, y + U], [x1 + pad, y + U]] });
     });
     groups.forEach(([f, ch, bs], gi) => {
-      const mi = mates.findIndex(m => m[0] === f), ux = mi < 0 ? rx + W / 2 : rx + (mi + 1) * (W + GX) - GX / 2, uy = mi < 0 ? y + H : y + H / 2;
+      const mi = mates.findIndex(m => m[0] === f), ux = mi < 0 ? rx + W / 2 : rx + (mi + 1) * (W + GX) - GX / 2, uy = mi < 0 ? y + H : y + U;
       const bus = y + H + GY / 2 - (groups.length > 1 ? (gi - (groups.length - 1) / 2) * 10 : 0);
       ch.forEach((c, i) => {
         const base = [[bs[i].c, y + H + GY], [bs[i].c, bus], [ux, bus], [ux, uy]];
-        out.l.push({ a: c, b: p, pts: mi < 0 ? base : [...base, [ux - GX / 2, uy]] });
-        if (mi >= 0) out.l.push({ a: c, b: mates[mi][1], pts: [...base.map(q => [...q]), [ux + GX / 2, uy]] });
+        out.l.push({ a: c, b: p, pts: mi < 0 ? base : [...base, [ux - GX / 2 - pad, uy]] });
+        if (mi >= 0) out.l.push({ a: c, b: mates[mi][1], pts: [...base.map(q => [...q]), [ux + GX / 2 + pad, uy]] });
       });
     });
     out.w = w; out.c = rx + W / 2; return out;
@@ -64,7 +66,7 @@ export function layout(focus, { up, down, open }) {
   const all = { n: [], l: [], c: 0 }, fam = F.get(focus.famc), pa = parents(focus);
   const showUp = pa.length && (open.up.get(focus.id) ?? up > 0);
   if (showUp) {
-    const row = kids(fam); if (!row.includes(focus)) row.push(focus);
+    const row = sib ? kids(fam) : [focus]; if (!row.includes(focus)) row.push(focus);
     let x = 0; const bs = row.map(k => { const b = shift(desc(k, k === focus ? down : 0, 0, k === focus), x); x += b.w + GX; return b; });
     const c = bs[row.indexOf(focus)].c, low = { n: [], l: [], c: 0 };
     bs.forEach(b => merge(low, b)); const cs = bs.map(b => b.c - c); shift(low, -c);

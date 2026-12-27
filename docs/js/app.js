@@ -5,6 +5,7 @@ import { $, $$, esc, icon, face, thumb, portrait, photo, row, toast, picker, dia
 import { PanZoom } from './pz.js';
 import { layout, draw, fan } from './tree.js';
 import { SlippyMap } from './map.js';
+import { openPoster } from './poster.js';
 
 const LS = { get: k => { try { return localStorage.getItem('arbre.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('arbre.' + k) : localStorage.setItem('arbre.' + k, v); } catch { } } };
 const app = $('#app'), dec = b => JSON.parse(new TextDecoder().decode(b));
@@ -226,8 +227,9 @@ const VIEWS = {
     const f = P.get(id) ?? S.me ?? P.get(S.data.root), T = treeState, open_ = { up: new Map(), down: new Map() };
     const path = S.me && S.me !== f ? relation(f, S.me)?.path : null, rel = S.me && S.me !== f && toYou(f, S.me);
     m.innerHTML = `<div class="bar"><div class="cf">${face(f)}<div><h1>${esc(f.short)}</h1>${rel ? `<p class="rel">${cap(esc(rel))}</p>` : ''}</div></div>
-      ${seg('mode', [['arbre', 'Arbre'], ['eventail', 'Éventail'], ['liste', 'Liste']], T.mode, 'Type de vue')}<div class="pk"></div>${S.me && S.me !== f ? `<a class="btn" href="#/arbre/${S.me.id}">${icon('target')}Moi</a>` : ''}</div><div class="stage"></div>`;
+      ${seg('mode', [['arbre', 'Arbre'], ['eventail', 'Éventail'], ['liste', 'Liste']], T.mode, 'Type de vue')}<div class="pk"></div>${S.me && S.me !== f ? `<a class="btn" href="#/arbre/${S.me.id}">${icon('target')}Moi</a>` : ''}<button class="btn" data-exp aria-label="Exporter ou imprimer">${icon('dl')}<span>Exporter</span></button></div><div class="stage"></div>`;
     picker($('.pk', m), { label: 'Centrer sur', hideLabel: true, placeholder: 'Centrer sur…', onPick: p => go('#/arbre/' + p.id) });
+    $('[data-exp]', m).onclick = () => openPoster(f, { modele: T.mode, up: T.mode === 'eventail' ? T.gens : T.up, down: T.down, full: photo });
     const st = $('.stage', m); let pz, box;
     const step2 = (k, t, a, b) => `<div class="stp"><span>${t}</span><button data-s="${k}" data-d="-1" aria-label="Moins : ${t}" ${T[k] <= a ? 'disabled' : ''}>${icon('minus')}</button><b>${T[k]}</b><button data-s="${k}" data-d="1" aria-label="Plus : ${t}" ${T[k] >= b ? 'disabled' : ''}>${icon('plus')}</button></div>`;
     function paint(keep) {
@@ -235,7 +237,7 @@ const VIEWS = {
       if (T.mode === 'liste') return list();
       const old = keep && box ? { ...keep } : null;
       st.innerHTML = `<div class="layer"></div><div class="gen">${T.mode === 'arbre' ? step2('up', 'Ascendants', 0, 10) + step2('down', 'Descendants', 0, 6) : step2('gens', 'Générations', 2, 7)}</div>
-        <div class="zm"><button data-z="1.3" aria-label="Zoomer">${icon('plus')}</button><button data-z=".77" aria-label="Dézoomer">${icon('minus')}</button><button data-z="fit" aria-label="Tout afficher" title="Tout afficher">${icon('fit')}</button><button data-z="print" aria-label="Imprimer" title="Imprimer">${icon('print')}</button></div>
+        <div class="zm"><button data-z="1.3" aria-label="Zoomer">${icon('plus')}</button><button data-z=".77" aria-label="Dézoomer">${icon('minus')}</button><button data-z="fit" aria-label="Tout afficher" title="Tout afficher">${icon('fit')}</button></div>
         ${path && T.mode === 'arbre' ? '<p class="key"><i></i>Le fil bleu mène à vous</p>' : ''}`;
       const layer = $('.layer', st); pz = new PanZoom(st, layer);
       if (T.mode === 'arbre') { const L = layout(f, { up: T.up, down: T.down, open: open_ }); layer.innerHTML = draw(L, f, path, S.me); box = L.box; }
@@ -253,15 +255,10 @@ const VIEWS = {
     st.addEventListener('click', ev => {
       const b = ev.target.closest('button'); if (!b) return;
       if (b.dataset.s) { T[b.dataset.s] += +b.dataset.d; open_.up.clear(); open_.down.clear(); paint(); }
-      else if (b.dataset.z === 'fit') { pz.ease(); pz.fit(box, 1.4, .1); } else if (b.dataset.z === 'print') printTree(); else if (b.dataset.z) pz.zoom(+b.dataset.z);
+      else if (b.dataset.z === 'fit') { pz.ease(); pz.fit(box, 1.4, .1); } else if (b.dataset.z) pz.zoom(+b.dataset.z);
       else if (b.dataset.up || b.dataset.down) { const k = b.dataset.up ? 'up' : 'down', i = b.dataset[k]; open_[k].get(i) ? open_[k].delete(i) : open_[k].set(i, true); paint({ x: pz.x, y: pz.y, k: pz.k }); }
     });
     st.addEventListener('dblclick', ev => { const b = ev.target.closest('[data-p]'); if (b && T.mode !== 'liste') go('#/arbre/' + b.dataset.p); });
-    function printTree() {
-      const s = { x: pz.x, y: pz.y, k: pz.k }, k = Math.min(1040 / box.w, 660 / box.h, 1.2), l = $('.layer', st);
-      l.style.transition = 'none'; l.style.transform = `translate(${-box.x * k}px,${-box.y * k}px) scale(${k})`;
-      addEventListener('afterprint', () => { Object.assign(pz, s); pz.apply(); }, { once: true }); setTimeout(print, 50);
-    }
     paint(); return () => pz?.destroy();
   },
 
