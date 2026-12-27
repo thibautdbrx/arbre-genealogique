@@ -6,7 +6,8 @@ import { PanZoom } from './pz.js';
 import { layout, draw, fan } from './tree.js';
 import { SlippyMap } from './map.js';
 import { openPoster } from './poster.js';
-import { init as openDraft, ready, propose, bar } from './suggest.js';
+import { init as openDraft, ready, propose, bar, flash } from './suggest.js';
+import { THEMES, questionOf, byTheme } from './stories.js';
 
 const LS = { get: k => { try { return localStorage.getItem('arbre.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('arbre.' + k) : localStorage.setItem('arbre.' + k, v); } catch { } } };
 const app = $('#app'), dec = b => JSON.parse(new TextDecoder().decode(b));
@@ -49,8 +50,8 @@ function lock() {
 }
 
 /* ================= Navigation ================= */
-const NAV = [['', 'Accueil', 'home'], ['arbre', 'Arbre', 'tree'], ['famille', 'Personnes', 'people'], ['photos', 'Photos', 'photo'], ['dates', 'Dates', 'cal'], ['carte', 'Carte', 'map'], ['parente', 'Parenté', 'link'], ['jeu', 'Jeu', 'play'], ['chiffres', 'Chiffres', 'chart'], ['completer', 'À compléter', 'pen']];
-const DESC = { arbre: 'Remontez les générations', famille: 'Toutes les personnes, avec filtres', photos: 'Tous les portraits', dates: 'Anniversaires et souvenirs', carte: 'Les villages de la famille', parente: 'Qui est qui pour qui ?', jeu: 'Reconnaissez-vous tout le monde ?', chiffres: 'Prénoms, métiers, longévité', completer: 'Les informations manquantes' };
+const NAV = [['', 'Accueil', 'home'], ['arbre', 'Arbre', 'tree'], ['famille', 'Personnes', 'people'], ['photos', 'Photos', 'photo'], ['souvenirs', 'Souvenirs', 'book'], ['dates', 'Dates', 'cal'], ['carte', 'Carte', 'map'], ['parente', 'Parenté', 'link'], ['jeu', 'Jeu', 'play'], ['chiffres', 'Chiffres', 'chart'], ['completer', 'À compléter', 'pen']];
+const DESC = { arbre: 'Remontez les générations', famille: 'Toutes les personnes, avec filtres', photos: 'Tous les portraits', souvenirs: 'Anecdotes et histoires de famille', dates: 'Anniversaires et souvenirs', carte: 'Les villages de la famille', parente: 'Qui est qui pour qui ?', jeu: 'Reconnaissez-vous tout le monde ?', chiffres: 'Prénoms, métiers, longévité', completer: 'Les informations manquantes' };
 let cur = {}, cleanup = null, lastFocus = null, started = false;
 export const url = (v = cur.v, a = cur.a, p) => '#/' + v + (a ? '/' + a : '') + (p ? '~' + p : '');
 const parse = () => { const [m, p] = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('~'); const [v = '', a = ''] = m.split('/'); return { v, a, p }; };
@@ -73,6 +74,7 @@ function start(fresh) {
 function clicks(ev) {
   if (!S.data) return;
   const b = ev.target.closest('[data-p]'); if (b) { ev.preventDefault(); open(b.dataset.p); return; }
+  const h = ev.target.closest('[data-flash]'); if (h) { ptab = h.dataset.flash; flash(P.get(ptab)); return; }
   const f = ev.target.closest('[data-photo]'); if (f) { lightbox(f.dataset.photo, f.dataset.set?.split(',')); }
 }
 function keys(ev) {
@@ -116,6 +118,9 @@ function find() {
 /* ================= Fiche ================= */
 const ELAB = { birth: p => 'Naissance', baptism: () => 'Baptême', death: () => 'Décès', burial: () => 'Inhumation', adoption: () => 'Adoption', marriage: () => 'Mariage', divorce: () => 'Divorce', emigration: () => 'Émigration', immigration: () => 'Immigration', naturalisation: () => 'Naturalisation' };
 const where = ev => { const q = place(ev); return q ? `<a href="#/carte/${ev.p}">${esc(q.n)}</a>${ev.sub ? ' (' + esc(ev.sub) + ')' : ''}` + (q.dep || q.c ? `<span>${esc([q.dep, q.c !== 'France' && q.c].filter(Boolean).join(', '))}</span>` : '') : ''; };
+let ptab = '';
+const story = x => `<li><h4>${esc(questionOf(x.q).title)}</h4><p>${esc(x.a)}</p>${x.by ? `<small>Raconté par ${esc(x.by)}</small>` : ''}</li>`;
+const tellMe = p => ready() ? `<button class="btn${p.qa?.length ? '' : ' pri'}" data-flash="${p.id}">${icon('play')}${p === S.me ? 'Raconter ma vie en 6 questions' : 'Répondre à 6 questions'}</button>` : '<p class="note">Le questionnaire s’ouvrira à la prochaine mise à jour de l’arbre.</p>';
 function panel(p) {
   const el = $('#panel'); if (!p) { el.hidden = true; el.innerHTML = ''; document.body.classList.remove('open'); return; }
   const rel = S.me && toYou(p, S.me), A = age(p), ph = p.ph, hero = portrait(p);
@@ -131,14 +136,20 @@ function panel(p) {
     ${p.nick ? `<p>dit${fe(p)} « ${esc(p.nick)} »</p>` : ''}<p class="yr">${years(p)}</p>
     ${rel ? `<p class="rel">${cap(esc(rel))}</p>` : ''}</div>
   <div class="acts"><a class="btn pri" href="#/arbre/${p.id}">${icon('tree')}Voir dans l’arbre</a><button class="btn" data-share>${icon('share')}Partager</button>${S.me !== p ? `<a class="btn" href="#/parente/${S.me ? S.me.id : ''},${p.id}">${icon('link')}Parenté</a>` : ''}<button class="btn" data-fix>${icon('pen')}Compléter</button></div>
-  <dl>${A ? `<dt>${p.dead ? 'Âge au décès' : 'Âge'}</dt><dd>${fage(A)}</dd>` : ''}${p.occ ? `<dt>Métier</dt><dd>${esc(cap(p.occ))}</dd>` : ''}${nA ? `<dt>Ancêtres connus</dt><dd>${nA}</dd>` : ''}${nD ? `<dt>Descendants</dt><dd>${nD}</dd>` : ''}</dl>
+  <div class="ptabs" role="tablist"><button role="tab" id="t-fiche" aria-controls="p-fiche">Fiche</button><button role="tab" id="t-souv" aria-controls="p-souv">Souvenirs${p.qa?.length ? ` <small>${p.qa.length}</small>` : ''}</button></div>
+  <div role="tabpanel" id="p-souv" aria-labelledby="t-souv">${byTheme(p.qa).map(([t, l]) => `<section><h3>${t}</h3><ul class="sto">${l.map(story).join('')}</ul></section>`).join('') || `<p class="note">Personne n’a encore raconté ${p === S.me ? 'votre histoire' : 'son histoire'}. Quelques mots suffisent pour commencer.</p>`}<div class="acts">${tellMe(p)}</div></div>
+  <div role="tabpanel" id="p-fiche" aria-labelledby="t-fiche"><dl>${A ? `<dt>${p.dead ? 'Âge au décès' : 'Âge'}</dt><dd>${fage(A)}</dd>` : ''}${p.occ ? `<dt>Métier</dt><dd>${esc(cap(p.occ))}</dd>` : ''}${nA ? `<dt>Ancêtres connus</dt><dd>${nA}</dd>` : ''}${nD ? `<dt>Descendants</dt><dd>${nD}</dd>` : ''}</dl>
   ${evs.length ? `<section><h3>Repères</h3><ol class="ev">${evs.map(x => { const a = !['birth', 'death'].includes(x.t) && age(p, x.date); return `<li><b>${x.date?.y ?? ''}</b><div><strong>${esc(x.t2)}</strong>${x.date?.m ? `<span>${fdate(x.date)}${x.time ? ' à ' + x.time.replace(/:/, ' h ').replace(/ h 00$/, ' h') : ''}</span>` : x.date?.q ? `<span>${fdate(x.date)}</span>` : ''}${where(x)}${a && a.n > 0 ? `<span>à ${fage(a)}</span>` : ''}${x.note ? `<span>${esc(x.note)}</span>` : ''}</div></li>`; }).join('')}</ol></section>` : ''}
   ${p.note ? `<section><h3>Anecdote</h3><p class="note">${esc(p.note)}</p></section>` : ''}
   ${grp('Parents', par)}
   ${families(p).map(f => { const s = partner(f, p), k = kids(f); return s || k.length ? `<section><h3>${s ? (p.sex === s.sex ? 'Conjoint' : s.sex === 'F' ? 'Conjointe' : 'Conjoint') + (st[f.st] ? ` <small>${st[f.st]}</small>` : '') : 'Enfants'}</h3><div class="rows">${s ? row(s) : ''}</div>${k.length ? (s ? `<h4>${pl(k.length, 'enfant')}</h4>` : '') + `<div class="rows sub">${k.map(q => row(q)).join('')}</div>` : ''}</section>` : ''; }).join('')}
   ${grp('Frères et sœurs', siblings(p))}${grp('Demi-frères et demi-sœurs', halfSiblings(p))}
   ${grp('Parrain et marraine', p.god.map(g => P.get(g.id)).filter(Boolean), q => p.god.find(g => g.id === q.id).role)}${grp('Filleuls', godOf)}
-  ${ph.length > 1 || (ph.length && !hero) ? `<section><h3>Photos</h3><div class="mini">${ph.map(i => `<button data-photo="${i}" data-set="${ph}" aria-label="Agrandir">${S.data.media[i].soft ? '<span>Photo sensible, toucher pour voir</span>' : `<img src="${thumb(i)}" alt="">`}</button>`).join('')}</div></section>` : ''}`;
+  ${ph.length > 1 || (ph.length && !hero) ? `<section><h3>Photos</h3><div class="mini">${ph.map(i => `<button data-photo="${i}" data-set="${ph}" aria-label="Agrandir">${S.data.media[i].soft ? '<span>Photo sensible, toucher pour voir</span>' : `<img src="${thumb(i)}" alt="">`}</button>`).join('')}</div></section>` : ''}</div>`;
+  if (ptab !== p.id) ptab = '';
+  const tab = k => { for (const x of ['fiche', 'souv']) { $('#p-' + x, el).hidden = x !== k; $('#t-' + x, el).setAttribute('aria-selected', x === k); $('#t-' + x, el).tabIndex = x === k ? 0 : -1; } ptab = k === 'souv' ? p.id : ''; };
+  tab(ptab ? 'souv' : 'fiche'); $('.ptabs', el).onclick = ev => { const b = ev.target.closest('[role=tab]'); if (b) tab(b.id.slice(2)); };
+  $('.ptabs', el).onkeydown = ev => { if (/^Arrow(Left|Right)$/.test(ev.key)) { tab(ptab ? 'fiche' : 'souv'); $('[aria-selected=true]', el).focus(); } };
   el.hidden = false; el.scrollTop = 0; document.body.classList.add('open');
   $('[data-x]', el).onclick = closePanel; $('[data-fix]', el).onclick = () => ready() ? propose(p, () => fix(p)) : fix(p);
   $('[data-share]', el).onclick = () => share(p.name, `Fiche de ${p.name}`, location.href.split('#')[0] + url('arbre', p.id, p.id));
@@ -294,6 +305,24 @@ const VIEWS = {
     $('.flt', m).addEventListener('change', run); run();
     $('.gal', m).onclick = ev => { const b = ev.target.closest('[data-k]'); if (b) lightbox(b.dataset.k, set); };
     $('[data-dia]', m).onclick = () => { lightbox(set[0], shuffle(set)); const d = $('dialog.box'), t = setInterval(() => $('.r', d)?.click(), 4000); d.addEventListener('close', () => clearInterval(t)); };
+  },
+
+  souvenirs(m) {
+    const told = () => all().filter(p => p.qa?.length).sort((a, b) => (a.est ?? 9999) - (b.est ?? 9999)), L = told(), n = L.reduce((s, p) => s + p.qa.length, 0);
+    const near = S.me ? [S.me, ...parents(S.me), ...parents(S.me).flatMap(parents), ...spouses(S.me), ...siblings(S.me), ...children(S.me)].filter((p, i, l) => l.indexOf(p) === i && !p.qa?.length).slice(0, 6) : [];
+    m.innerHTML = `<h1>Souvenirs</h1><div class="noprint"><p class="lead">Une manie, une recette, un fou rire : chaque réponse enrichit le livre de la famille.</p>
+      <div class="telltop"><div class="pk"></div>${near.length ? `<div class="near">${near.map(p => `<button data-tell="${p.id}">${face(p)}<b>${esc(p === S.me ? 'Vous' : p.first || 'Inconnu')}</b></button>`).join('')}</div>` : ''}</div>
+      ${n ? `<div class="flt"><div class="field">${icon('search')}<input type="search" id="sq" aria-label="Chercher dans les souvenirs" placeholder="Chercher dans les souvenirs"></div><select id="st" aria-label="Thème"><option value="">Tous les thèmes</option>${THEMES.map(t => `<option>${t}</option>`).join('')}</select><button class="btn" id="sp">${icon('print')}Imprimer le livre</button></div><p class="cnt" aria-live="polite"></p>` : ''}</div><div class="bookp"></div>`;
+    const tell = p => { ptab = p.id; open(p.id); if (ready()) flash(p); };
+    picker($('.pk', m), { label: 'Sur qui voulez-vous raconter un souvenir ?', placeholder: 'Tapez son prénom', onPick: tell });
+    m.onclick = ev => { const b = ev.target.closest('[data-tell]'); if (b) tell(P.get(b.dataset.tell)); };
+    const box = $('.bookp', m); if (!n) { box.innerHTML = '<p>Aucun souvenir pour le moment. Choisissez une personne pour écrire le premier.</p>'; return () => { m.onclick = null; }; }
+    const paint = () => {
+      const t = norm($('#sq', m).value.trim()), th = $('#st', m).value; let c = 0;
+      const out = L.map(p => { const l = p.qa.filter(x => (!th || questionOf(x.q).theme === th) && (!t || norm([x.a, questionOf(x.q).title, x.by, p.name].join(' ')).includes(t))); c += l.length; return l.length ? `<article><header>${row(p, [years(p), S.me && toYou(p, S.me)].filter(Boolean).join(' · '))}</header><ul class="sto">${byTheme(l).flatMap(x => x[1]).map(story).join('')}</ul></article>` : ''; }).join('');
+      box.innerHTML = out || '<p>Aucun souvenir ne correspond à cette recherche.</p>'; $('.cnt', m).textContent = pl(c, 'souvenir');
+    };
+    $('#sq', m).oninput = paint; $('#st', m).onchange = paint; $('#sp', m).onclick = () => print(); paint(); return () => { m.onclick = null; };
   },
 
   dates(m) {

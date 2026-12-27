@@ -2,6 +2,7 @@
 import { S, P, F, load, parents, families, partner, ancestors, fdate, month, years, norm } from './model.js';
 import { store, fetchStore } from './crypto.js';
 import { deName } from './kin.js';
+import { QUESTIONS, questionOf, ask, draw } from './stories.js';
 import { $, $$, esc, icon, face, picker, dialog, toast } from './ui.js';
 
 /* ---------- Description, commune au site et à l'application de gestion ---------- */
@@ -26,7 +27,7 @@ const full = f => [f?.g || 'Prénom inconnu', f?.s || ''].join(' ').trim();
 /* Titre d'un changement. name(id) donne le nom d'une personne, nouvelle ou non. */
 export function opTitle(o, name) {
   const rel = o.link && `${LINK[o.link.type]} ${deName(name(o.link.of))}`;
-  return o.k === 'add' ? `Nouvelle personne : ${full(o.fields)}${rel ? ', ' + rel : ''}` : o.k === 'edit' ? `Fiche ${deName(name(o.id))}` : o.k === 'photo' ? `Photo ${deName(name(o.id))}` : `Lien : ${name(o.id)}, ${rel}`;
+  return o.k === 'add' ? `Nouvelle personne : ${full(o.fields)}${rel ? ', ' + rel : ''}` : o.k === 'edit' ? `Fiche ${deName(name(o.id))}` : o.k === 'photo' ? `Photo ${deName(name(o.id))}` : o.k === 'story' ? `Souvenir sur ${name(o.id)} : ${questionOf(o.q).title.toLocaleLowerCase('fr')}` : `Lien : ${name(o.id)}, ${rel}`;
 }
 
 /* ---------- Aperçu : les changements sont appliqués à une copie des données ---------- */
@@ -62,6 +63,7 @@ export function applyOps(data, ops) {
     if (o.k === 'edit') set(need(o.id), o.fields);
     else if (o.k === 'add') { const p = { id: o.tmp, g: '', s: '', ev: [], ph: [], fams: [], god: [] }; set(p, o.fields); data.people.push(p); pp.set(p.id, p); try { link(o.link, p.id, o.u); } catch (e) { data.people.pop(); pp.delete(p.id); throw e; } }
     else if (o.k === 'link') link(o.link, o.id, o.u);
+    else if (o.k === 'story') (need(o.id).qa ??= []).push({ q: o.q, a: o.a, by: o.by });
     else if (o.k === 'photo') { need(o.id).ph.push(o.pid); data.media[o.pid] = { w: o.w, h: o.h, note: o.note || undefined, src: 'data:image/jpeg;base64,' + o.img }; }
   } catch (e) { bad.push({ o, m: e.message }); }
   return bad;
@@ -158,9 +160,9 @@ const acts = l => `<p class="err" role="alert"></p><div class="acts"><button cla
 export function propose(p, message) {
   const kin = [['parent', 'Un parent', parents(p).length < 2], ['spouse', 'Un conjoint', true], ['child', 'Un enfant', true], ['sibling', 'Un frère ou une sœur', parents(p).length > 0]].filter(x => x[2]);
   const d = dialog(`<h2>Compléter la fiche ${esc(deName(p.first || p.name))}</h2><p>Vos changements s’affichent d’abord chez vous. Une fois envoyés, la personne qui tient l’arbre les vérifie avant de les publier.</p>
-    <div class="sm"><button data-a="edit">${icon('pen')}Corriger ou compléter ses informations</button><button data-a="photo">${icon('photo')}Ajouter une photo</button></div><h3>Ajouter dans sa famille</h3><div class="sm">${kin.map(x => `<button data-a="${x[0]}">${icon('plus')}${x[1]}</button>`).join('')}</div>
+    <div class="sm"><button data-a="edit">${icon('pen')}Corriger ou compléter ses informations</button><button data-a="photo">${icon('photo')}Ajouter une photo</button><button data-a="flash">${icon('play')}Raconter des souvenirs</button></div><h3>Ajouter dans sa famille</h3><div class="sm">${kin.map(x => `<button data-a="${x[0]}">${icon('plus')}${x[1]}</button>`).join('')}</div>
     <div class="acts"><button class="btn" data-a="msg">Écrire un message</button><button class="btn" data-close>Fermer</button></div>`, 'mid sug');
-  d.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; d.close(); a === 'edit' ? edit(p) : a === 'photo' ? addPhoto(p) : a === 'msg' ? message() : relative(p, a); });
+  d.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; d.close(); a === 'edit' ? edit(p) : a === 'photo' ? addPhoto(p) : a === 'flash' ? flash(p) : a === 'msg' ? message() : relative(p, a); });
 }
 function edit(p) {
   const mine = ops.find(o => o.k === 'add' && o.tmp === p.id), raw = !mine && JSON.parse(base), src = raw && raw.people.find(x => x.id === p.id), orig = src && current(src, raw.places);
@@ -198,9 +200,39 @@ function relative(p, type) {
   });
 }
 
+/* ---------- Questionnaire flash ---------- */
+export function flash(p) {
+  const seen = new Set(), got = new Map(); let list = [], i = 0, saved = false;
+  const d = dialog('<div class="fl"></div>', 'sug mid flash'), box = $('.fl', d), who = p.first || 'cette personne';
+  const keep = () => { const t = $('textarea', d), q = list[i]; if (!t || !q) return; const v = t.value.trim(); v ? got.set(q.k, v) : got.delete(q.k); };
+  const save = async () => { // rien n'est perdu si l'on ferme en cours de route
+    if (saved) return; saved = true; if (!got.size) return;
+    const by = S.me?.name ?? '', mine = o => o.k === 'story' && o.id === p.id && got.has(o.q);
+    await commit([...ops.filter(o => !mine(o)), ...[...got].map(([q, a]) => ({ k: 'story', id: p.id, nm: p.name, q, a, by }))], p.id); toast(got.size > 1 ? `${got.size} souvenirs ajoutés à votre suggestion` : 'Souvenir ajouté à votre suggestion');
+  };
+  const more = () => { list = draw(p, seen); list.forEach(q => seen.add(q.k)); i = 0; list.length ? show() : end(); };
+  function show() {
+    const q = list[i];
+    box.innerHTML = `<div class="fp" role="progressbar" aria-label="Avancement" aria-valuemin="1" aria-valuemax="${list.length}" aria-valuenow="${i + 1}">${list.map((_, n) => `<i${n <= i ? ' class="on"' : ''}></i>`).join('')}</div><p>Question ${i + 1} sur ${list.length} · ${esc(who)}</p><h2 id="fq">${esc(ask(q, p, S.me))}</h2><textarea rows="5" maxlength="4000" aria-labelledby="fq" placeholder="Quelques mots suffisent">${esc(got.get(q.k))}</textarea>
+      <div class="acts"><button class="btn pri" data-n>${i + 1 < list.length ? 'Suivante' : 'Terminer'}</button><button class="btn" data-p2>Je ne sais pas</button>${i ? '<button class="btn" data-b>Précédente</button>' : ''}</div><button class="lnk" data-close>Arrêter ici</button>`;
+    $('textarea', d).focus();
+  }
+  function end() {
+    const n = got.size, left = seen.size < QUESTIONS.length; i = -1;
+    box.innerHTML = `<h2>${n ? 'Merci !' : 'Pas de réponse cette fois'}</h2><p>${n ? `${n} réponse${n > 1 ? 's' : ''} sur ${esc(who)}. Vous pouvez continuer, ou voir le résultat puis l’envoyer.` : 'Vous pouvez essayer d’autres questions, ou revenir plus tard.'}</p><div class="acts">${n ? '<button class="btn pri" data-close>Voir le résultat</button>' : ''}${left ? `<button class="btn" data-more>Encore 6 questions</button>` : ''}${n ? '' : '<button class="btn" data-close>Fermer</button>'}</div>`;
+    $('button', box).focus();
+  }
+  const next = () => ++i < list.length ? show() : end();
+  d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const D = b.dataset; if ('n' in D) { keep(); next(); } else if ('p2' in D) { got.delete(list[i].k); next(); } else if ('b' in D) { keep(); i--; show(); } else if ('more' in D) more(); });
+  d.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && i >= 0) { keep(); next(); } });
+  d.addEventListener('close', () => { if (i >= 0) keep(); save(); });
+  more();
+}
+
 /* ---------- Liste et envoi ---------- */
 export function opBody(o) {
   if (o.k === 'photo') return `<img src="data:image/jpeg;base64,${esc(o.img)}" alt="">${o.note ? `<p>${esc(o.note)}</p>` : ''}`;
+  if (o.k === 'story') return `<p class="ans">${esc(o.a)}</p>`;
   const l = Object.keys(LABEL).filter(k => o.fields && k in o.fields && (o.k === 'edit' || !blank(k, o.fields[k])) && !(o.k === 'add' && (k === 'g' || k === 's'))).map(k => `<dt>${LABEL[k]}</dt><dd>${o.k === 'edit' && valueText(k, o.was?.[k]) ? `<del>${esc(valueText(k, o.was[k]))}</del> ` : ''}${esc(valueText(k, o.fields[k])) || 'Effacé'}</dd>`);
   if (o.u) l.push(`<dt>Union</dt><dd>${esc(unionText(o.u))}</dd>`); return l.length ? `<dl>${l.join('')}</dl>` : '';
 }
