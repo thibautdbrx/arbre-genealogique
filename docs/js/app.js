@@ -6,7 +6,7 @@ import { PanZoom } from './pz.js';
 import { layout, draw, fan } from './tree.js';
 import { SlippyMap } from './map.js';
 import { openPoster } from './poster.js';
-import { init as openDraft, ready, propose, bar, flash } from './suggest.js';
+import { init as openDraft, ready, propose, bar, flash, remind } from './suggest.js';
 import { THEMES, questionOf, byTheme } from './stories.js';
 
 const LS = { get: k => { try { return localStorage.getItem('arbre.' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('arbre.' + k) : localStorage.setItem('arbre.' + k, v); } catch { } } };
@@ -69,7 +69,7 @@ function start(fresh) {
   $('#find').onclick = find; $('#who').onclick = whoami; paintMe();
   if (!started) { started = true; addEventListener('hashchange', route); document.addEventListener('keydown', keys); document.addEventListener('click', clicks); }
   route(); bar();
-  if (fresh && !LS.get('asked')) whoami();
+  if (fresh && !LS.get('asked')) whoami(); else remind();
 }
 function clicks(ev) {
   if (!S.data) return;

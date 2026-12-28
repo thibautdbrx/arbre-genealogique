@@ -87,7 +87,8 @@ async function unseal(u) {
 export async function init(text, hooks) {
   app = hooks; base = text; thumbs0 = S.thumbs; ops = []; key = null; const k = S.data.sug; if (!k) return;
   key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(k), c => c.charCodeAt(0)), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const d = await fetchStore('draft'); if (d) try { ops = await unseal(d); } catch { } if (ops.length) refresh();
+  const d = await fetchStore('draft'); if (d) try { ops = await unseal(d); } catch { } if (!ops.length) return;
+  const n = prune(); if (ops.length) refresh(); if (n) { await kept(); setTimeout(() => toast('Vos suggestions déjà dans l’arbre ont été retirées du brouillon'), 600); }
 }
 function refresh() { // recharge le modèle avec les changements en attente
   const data = JSON.parse(base), bad = applyOps(data, ops), me = S.me?.id;
@@ -169,7 +170,7 @@ function edit(p) {
   const d = dialog(`<h2>${esc(p.name)}</h2><form>${fieldsHtml(current(p))}${acts('Voir le résultat')}</form>`, 'sug wide'); live(d);
   submit(d, async () => {
     const f = readFields(d); if (!f.g && !f.s) throw new Error('Indiquez au moins un prénom ou un nom.');
-    if (mine) return commit(ops.map(o => o === mine ? { ...o, fields: Object.fromEntries(Object.entries(f).filter(x => x[0] === 'sex' || !blank(...x))) } : o), p.id);
+    if (mine) return commit(ops.map(o => o === mine ? { ...o, sids: undefined, fields: Object.fromEntries(Object.entries(f).filter(x => x[0] === 'sex' || !blank(...x))) } : o), p.id);
     const ch = Object.keys(f).filter(k => !same(f[k], orig[k])), rest = ops.filter(o => !(o.k === 'edit' && o.id === p.id));
     if (!ch.length && rest.length === ops.length) throw new Error('Vous n’avez rien modifié.');
     await commit(ch.length ? [...rest, { k: 'edit', id: p.id, nm: [src.g, src.s].join(' '), fields: Object.fromEntries(ch.map(k => [k, f[k]])), was: Object.fromEntries(ch.map(k => [k, orig[k]])) }] : rest, p.id);
@@ -250,28 +251,68 @@ function review() {
 }
 const LIMIT = 1500; // au-delà, certaines messageries coupent le texte d'un lien e-mail
 function send() {
-  const to = S.data.contact, d = dialog(`<h2>Envoyer votre suggestion</h2><form><label>Votre nom<input data-w required maxlength="80" autocomplete="name" value="${esc(S.me?.name)}"></label><label>Un mot pour accompagner<textarea data-m rows="3" maxlength="2000" placeholder="D’où vient l’information ?"></textarea></label>${acts('Préparer l’envoi')}</form>`, 'mid sug');
+  const to = S.data.contact, d = dialog(`<h2>Envoyer votre suggestion</h2><form><label>Votre nom<input data-w required maxlength="80" autocomplete="name" value="${esc(S.me?.name)}"></label><label>Un mot pour accompagner<textarea data-m rows="3" maxlength="2000" placeholder="D’où vient l’information ?"></textarea></label>${acts('Préparer l’e-mail')}</form>`, 'mid sug');
   $('form', d).onsubmit = async e => {
     e.preventDefault(); const who = $('[data-w]', d).value.trim(), b = $('.pri', d); if (!who) return; b.disabled = true; b.textContent = 'Préparation…';
-    const id = b64(crypto.getRandomValues(new Uint8Array(12))).replace(/[+/]/g, 'x'), slim = ops.map(o => ({ ...o }));
+    const id = b64(crypto.getRandomValues(new Uint8Array(12))).replace(/[+/]/g, 'x'), slim = ops.map(({ sids, no, ...o }) => o);
     const raw = b64(await seal({ v: 1, id, at: new Date().toISOString(), from: who, msg: $('[data-m]', d).value.trim(), ops: slim })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    d.close(); ship(`[[ARBRE1:${raw}]]`, to);
+    d.close(); ship(`[[ARBRE1:${raw}]]`, to, id);
   };
 }
-function ship(code, to) {
-  const n = new Date(), z = v => String(v).padStart(2, '0'), name = `suggestion-arbre-${n.getFullYear()}-${z(n.getMonth() + 1)}-${z(n.getDate())}-${z(n.getHours())}${z(n.getMinutes())}.txt`, short = code.length <= LIMIT && !!to, hello = `Bonjour,\n\nVoici ma suggestion pour l’arbre de famille (${count()}).`;
-  const file = new File([`Suggestion pour l’arbre de famille. À ouvrir dans l’application de gestion.\n\n${code}\n`], name, { type: 'text/plain' });
-  const touch = matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] });
-  const mail = body => { location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent('Suggestion pour l’arbre de famille')}&body=${encodeURIComponent(body)}`; };
+/* Un site ne peut pas joindre de fichier à un e-mail : sans photo tout tient dans le texte, sinon le fichier est partagé ou enregistré. */
+const WEBMAIL = [['Gmail', (t, s, b) => `https://mail.google.com/mail/?view=cm&fs=1&to=${t}&su=${s}&body=${b}`], ['Outlook.com', (t, s, b) => `https://outlook.live.com/mail/0/deeplink/compose?to=${t}&subject=${s}&body=${b}`], ['Yahoo Mail', (t, s, b) => `https://compose.mail.yahoo.com/?to=${t}&subject=${s}&body=${b}`]];
+function ship(code, to, id) {
+  const n = new Date(), z = v => String(v).padStart(2, '0'), name = `suggestion-arbre-${n.getFullYear()}-${z(n.getMonth() + 1)}-${z(n.getDate())}-${z(n.getHours())}${z(n.getMinutes())}.txt`, short = code.length <= LIMIT;
+  const file = new File([`Suggestion pour l’arbre de famille. À ouvrir dans l’application de gestion.\n\n${code}\n`], name, { type: 'text/plain' }), coarse = matchMedia('(pointer:coarse)').matches, can = !short && navigator.canShare?.({ files: [file] });
+  const hello = `Bonjour,\n\nVoici ma suggestion pour l’arbre de famille (${count()}).`, body = short ? `${hello}\n\n${code}\n` : `${hello}\n\nLe fichier ${name} est joint à ce message.\n`, enc = [to || '', 'Suggestion pour l’arbre de famille', body].map(encodeURIComponent);
   const get = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2e4); };
-  const addr = to ? `<p class="to">Destinataire : <b>${esc(to)}</b> <button class="lnk" data-c>Copier l’adresse</button></p>` : '<p>Envoyez ce fichier à la personne qui tient l’arbre.</p>';
-  const d = dialog(`<h2>Votre suggestion est prête</h2>${short ? `<p>Votre messagerie va s’ouvrir avec le message déjà rempli. Le texte codé contient vos changements : laissez-le tel quel, puis envoyez.</p><div class="acts"><button class="btn pri" data-m>Ouvrir l’e-mail</button></div>`
-    : touch ? `<p>Choisissez votre messagerie, indiquez le destinataire, puis envoyez. Le fichier est déjà joint.</p>${addr}<div class="acts"><button class="btn pri" data-h>Envoyer le fichier</button></div>`
-      : `<ol class="st2"><li>Enregistrez le fichier, qui contient vos changements et vos photos.<div class="acts"><button class="btn pri" data-f>${icon('dl')}Enregistrer le fichier</button></div></li><li>Joignez-le à un e-mail et envoyez-le.${to ? '<div class="acts"><button class="btn" data-j>Ouvrir l’e-mail</button></div>' : ''}</li></ol>${addr}`}
-    ${short ? '<p>Rien ne s’ouvre ? <button class="lnk" data-f>Enregistrer le fichier</button> et joignez-le vous-même à un e-mail.</p>' + addr : ''}
-    <p>Le contenu est chiffré : seule la famille peut le lire.</p><hr><p>Une fois l’e-mail parti, vous pouvez effacer votre brouillon.</p><div class="acts"><button class="btn" data-ok>C’est envoyé, effacer</button><button class="btn" data-close>Garder le brouillon</button></div>`, 'mid sug');
-  const on = (s, f) => { const b = $(s, d); if (b) b.onclick = f; };
-  on('[data-m]', () => mail(`${hello}\n\n${code}\n`)); on('[data-f]', get); on('[data-j]', () => mail(`${hello}\n\nLe fichier ${name} est joint à ce message.\n`));
-  on('[data-h]', async () => { try { await navigator.share({ files: [file], title: 'Suggestion pour l’arbre de famille', text: hello }); } catch (e) { if (e.name !== 'AbortError') get(); } });
-  on('[data-c]', async () => { try { await navigator.clipboard.writeText(to); toast('Adresse copiée'); } catch { toast(to); } }); on('[data-ok]', async () => { d.close(); await commit([]); toast('Merci pour votre aide !'); });
+  const copyTo = async () => { try { await navigator.clipboard.writeText(to); return true; } catch { return false; } };
+  const mails = `<div class="sm"><button data-app>${icon('mail')}Mon application de messagerie</button>${coarse ? '' : WEBMAIL.map((w, i) => `<button data-web="${i}">${icon('mail')}${w[0]}</button>`).join('')}</div>`;
+  const share = `<button class="btn pri" data-h>${icon('share')}Envoyer avec le fichier joint</button>${to ? `<p>L’adresse <b>${esc(to)}</b> est copiée : collez-la comme destinataire.</p>` : ''}`;
+  const d = dialog(`<h2>Envoyer par e-mail</h2>${short ? `<p>Choisissez votre messagerie. L’e-mail s’ouvre déjà rempli : cliquez sur Envoyer, sans modifier le texte codé.</p>${mails}`
+    : can && coarse ? share : `${can ? share + '<h3>Ou depuis votre messagerie</h3>' : ''}<p>L’e-mail s’ouvre déjà rempli et le fichier s’enregistre dans vos téléchargements. Glissez-le dans l’e-mail, puis envoyez.</p>${mails}`}
+    <p class="to">${to ? `Destinataire : <b>${esc(to)}</b> <button class="lnk" data-c>Copier l’adresse</button><br>` : 'Envoyez l’e-mail à la personne qui tient l’arbre.<br>'}<button class="lnk" data-f>Enregistrer seulement le fichier</button></p><p>Le contenu est chiffré : seule la famille peut le lire.</p><div class="acts"><button class="btn" data-close>Fermer</button></div>`, 'mid sug');
+  const gone = async () => { ops = ops.map(({ no, ...o }) => ({ ...o, sids: [...new Set([...(o.sids ?? []), id])] })); await kept(); d.close(); sent(() => ship(code, to, id), !short && !can && name); };
+  d.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
+    if ('app' in D || D.web) { // la fenêtre s'ouvre avant le téléchargement, sinon le navigateur la bloque
+      if (D.web) window.open(WEBMAIL[D.web][1](...enc), '_blank', 'noopener'); if (!short) get();
+      if ('app' in D) setTimeout(() => { location.href = `mailto:${enc[0]}?subject=${enc[1]}&body=${enc[2]}`; }, short ? 0 : 400); gone();
+    } else if ('h' in D) {
+      if (to) copyTo(); try { await navigator.share({ files: [file], title: 'Suggestion pour l’arbre de famille', text: hello }); gone(); } catch (x) { if (x.name !== 'AbortError') { get(); toast('Le partage n’est pas possible ici : le fichier est enregistré.'); } }
+    } else if ('f' in D) { get(); gone(); } else if ('c' in D) toast(await copyTo() ? 'Adresse copiée' : to);
+  });
+}
+/* Demande si l'e-mail est parti, pour ne pas garder un brouillon en double de l'arbre mis à jour. */
+function sent(again, file) {
+  const d = dialog(`<h2>Votre suggestion est-elle partie ?</h2>${file ? `<p>N’oubliez pas de glisser le fichier <b>${esc(file)}</b> dans l’e-mail avant de l’envoyer.</p>` : ''}<p>Si oui, elle quitte votre brouillon pour ne pas apparaître en double. Elle reviendra dans l’arbre une fois acceptée.</p><div class="acts"><button class="btn pri" data-y>Oui, c’est envoyé</button>${again ? '<button class="btn" data-a>Rouvrir l’e-mail</button>' : ''}<button class="btn" data-n>Pas encore</button></div>`, 'mid sug');
+  d.addEventListener('click', async e => {
+    const D = e.target.closest('button')?.dataset; if (!D) return;
+    if ('y' in D) { d.close(); await commit(unsent()); toast('Merci pour votre aide !'); }
+    else if ('a' in D) { d.close(); again(); } else if ('n' in D) { d.close(); ops = ops.map(o => o.sids ? { ...o, no: 1 } : o); await kept(); }
+  });
+}
+/* Ce qui n'est pas encore envoyé reste, avec les personnes déjà envoyées dont cela dépend. */
+function unsent() {
+  const keep = new Set(ops.filter(o => !o.sids)); let n;
+  do { n = keep.size; const need = new Set([...keep].flatMap(o => [o.id, o.link?.of, o.link?.other])); for (const o of ops) if (o.k === 'add' && need.has(o.tmp)) keep.add(o); } while (keep.size > n);
+  return ops.filter(o => keep.has(o)).map(o => o.sids ? { ...o, no: 1 } : o);
+}
+export function remind() { if (ops.some(o => o.sids && !o.no) && !$('dialog')) sent(); }
+/* Retire du brouillon ce que l'arbre contient déjà ; les ajouts acceptés prennent leur numéro définitif. */
+function prune() {
+  const done = S.data.done ?? {}, map = {}, n = ops.length, nm = (g, s) => norm([g, s].join(' ')).trim(), KIN = { parent: parents, spouse: p => families(p).map(f => partner(f, p)).filter(Boolean), child: p => families(p).flatMap(f => f.ch.map(i => P.get(i))).filter(Boolean), sibling: p => (F.get(p.famc)?.ch ?? []).map(i => P.get(i)).filter(q => q && q !== p) };
+  for (const o of ops) for (const i of o.sids ?? []) if (done[i]) Object.assign(map, done[i]);
+  const at = i => map[i] ?? i, out = [];
+  for (const o0 of ops) {
+    const o = { ...o0, ...(o0.id ? { id: at(o0.id) } : {}), ...(o0.link ? { link: { ...o0.link, of: at(o0.link.of), ...(o0.link.other ? { other: at(o0.link.other) } : {}) } } : {}) };
+    if (o.sids?.some(i => done[i])) continue; const p = P.get(o.id), a = o.link && P.get(o.link.of);
+    if (o.k === 'edit' && p) { const c = current(p); if (Object.keys(o.fields).every(k => same(o.fields[k] || null, c[k] || null))) continue; }
+    else if (o.k === 'story' && p?.qa?.some(x => x.q === o.q && x.a === o.a)) continue;
+    else if (o.k === 'photo' && p?.ph.some(i => S.data.media[i].w === o.w && S.data.media[i].h === o.h && (S.data.media[i].note ?? '') === o.note)) continue;
+    else if (o.k === 'link' && a && p && KIN[o.link.type](a).includes(p)) continue;
+    else if (o.k === 'add' && a) { const q = KIN[o.link.type](a).find(q => nm(q.g, q.s) === nm(o.fields.g, o.fields.s)); if (q) { map[o.tmp] = q.id; continue; } }
+    out.push(o);
+  }
+  ops = out; return n - out.length;
 }
